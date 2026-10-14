@@ -1,0 +1,14 @@
+# Model checkpoints and features: large, and you can regenerate them
+*.pt
+
+# Raw Omniglot download
+data/
+
+# Python and editor files
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.vscode/
+
+# Old runs with linear eval intervals and an earlier log-interval run
+Runs/

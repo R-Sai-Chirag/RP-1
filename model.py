@@ -1,0 +1,159 @@
+import math
+from dataclasses import dataclass
+import torch
+import torch.nn as nn
+from transformer_lens.hook_points import HookPoint, HookedRootModule
+
+@dataclass
+class Config:
+    d_vocab: int = 5
+    n_ctx: int = 5
+    d_model: int =128
+    n_heads: int =4
+    d_head: int =32
+    n_layers: int =2
+    rope_base: int =10000.0
+
+    d_resnet: int =512
+    tie_weights: bool =False
+
+class RoPE(nn.Module):
+    def __init__(self, d_head:int, n_ctx:int, rope_base:float):
+        super().__init__()
+
+        pos=torch.arange(n_ctx).float()
+        freq= 1 / (rope_base ** (torch.arange(0, d_head, 2).float() / d_head))
+        angles=torch.outer(pos, freq)
+
+        self.register_buffer("cos", angles.cos(), persistent=False)
+        self.register_buffer("sin", angles.sin(), persistent=False)
+
+    def forward(self, x):
+        T=x.shape[-2]
+        sin, cos= self.sin[:T], self.cos[:T]
+
+        x1 = x[..., 0::2]                                      
+        x2 = x[..., 1::2]                                       
+ 
+        
+        r1 = x1 * cos - x2 * sin
+        r2 = x1 * sin + x2 * cos
+
+        return torch.stack([r1, r2], dim=-1).flatten(-2)
+
+
+class MHA(nn.Module):
+    def __init__(self, cfg:Config):
+        super().__init__()
+        self.n_heads=cfg.n_heads
+        self.d_head=cfg.d_head
+
+        self.ln=nn.LayerNorm(cfg.d_model)
+
+        self.W_Q=nn.Linear(cfg.d_model, cfg.d_head * cfg.n_heads, bias=False)
+        self.W_K=nn.Linear(cfg.d_model, cfg.d_head * cfg.n_heads, bias=False)
+        self.W_V=nn.Linear(cfg.d_model, cfg.d_head * cfg.n_heads, bias=False)
+        self.W_O=nn.Linear(cfg.n_heads * cfg.d_head, cfg.d_model, bias=False)
+
+        self.rope=RoPE(cfg.d_head, cfg.n_ctx, cfg.rope_base)
+
+        mask = torch.tril(torch.ones(cfg.n_ctx, cfg.n_ctx, dtype=torch.bool))
+        self.register_buffer("mask", mask, persistent=False)
+
+    def forward(self, resid, hook_pattern, hook_q, hook_k, hook_v, hook_z):
+        B, T, _ =resid.shape
+
+        x=self.ln(resid)
+
+        q=self.W_Q(x).view(B, T, self.n_heads, self.d_head).transpose(1,2)
+        k=self.W_K(x).view(B, T, self.n_heads, self.d_head).transpose(1,2)
+        v=self.W_V(x).view(B, T, self.n_heads, self.d_head).transpose(1,2)
+
+        q=hook_q(self.rope(q))
+        k=hook_k(self.rope(k))
+        z=hook_v(v)
+
+        scores= q @ k.transpose(-1,-2)/math.sqrt(self.d_head)
+
+        scores = scores.masked_fill(~self.mask[:T, :T], float("-inf"))
+
+        pattern=hook_pattern(scores.softmax(dim=-1))
+
+        z= hook_z(pattern @ v)
+
+        return self.W_O(z.transpose(1,2).reshape(B, T, self.n_heads * self.d_head))
+
+
+class FSLEmbed(nn.Module):
+    def __init__(self,cfg: Config):
+        super().__init__()
+
+        self.exempler_proj=nn.Linear(cfg.d_resnet, cfg.d_model, bias=False)
+        self.label_embed=nn.Embedding(cfg.d_vocab, cfg.d_model)
+
+    def forward(self, exempler, labels):
+        ex=self.exempler_proj(exempler)
+        lb=self.label_embed(labels)
+
+        B, P, D=lb.shape
+
+        pairs=torch.cat([ex[:, :P], lb], dim=2).reshape(B, 2*P, D)
+        return torch.cat([pairs, ex[:, P:]], dim=1)
+
+
+
+class AOT(HookedRootModule):
+    def __init__(self, cfg: Config):
+        super().__init__()
+        self.cfg=cfg
+        self.embed=FSLEmbed(cfg)
+
+        n_unique=1 if cfg.tie_weights else cfg.n_layers
+        self.layers=nn.ModuleList([MHA(cfg) for _ in range(n_unique)])
+
+        self.ln_final=nn.LayerNorm(cfg.d_model)
+
+        self.unembed=nn.Linear(cfg.d_model, cfg.d_vocab, bias=False)
+
+        self.hook_pattern=nn.ModuleList([HookPoint() for _ in range(cfg.n_layers)])
+        self.hook_resid=nn.ModuleList([HookPoint() for _ in range(cfg.n_layers+1)])
+        self.hook_q=nn.ModuleList([HookPoint() for _ in range(cfg.n_layers)])
+        self.hook_k=nn.ModuleList([HookPoint() for _ in range(cfg.n_layers)])
+        self.hook_v=nn.ModuleList([HookPoint() for _ in range(cfg.n_layers)])
+        self.hook_z=nn.ModuleList([HookPoint() for _ in range(cfg.n_layers)])
+        
+        self.setup()
+
+    def forward(self, exemplers, labels):
+        x=self.embed(exemplers, labels)
+
+        for i in range(self.cfg.n_layers):
+            attn=self.layers[0 if self.cfg.tie_weights else i] ##If i tie the weights we have to select 0 i.e tha same layer every time.
+            x=self.hook_resid[i](x) ##pick the object i'th out of 3 in hook_resid, and pass it through that object do that the tensor gets hooked.
+            x= x + attn(x, self.hook_pattern[i], self.hook_q[i], self.hook_k[i], self.hook_v[i], self.hook_z[i])
+
+        x=self.hook_resid[self.cfg.n_layers](x)
+
+        return self.unembed(self.ln_final(x))
+
+if __name__ == "__main__":
+    torch.manual_seed(0)
+    cfg = Config()
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    model = AOT(cfg).to(device)
+ 
+    B, P = 2, 2
+    exemplars = torch.randn(B, P + 1, cfg.d_resnet, device=device)   # (2, 3, 512)
+    labels = torch.randint(0, cfg.d_vocab, (B, P), device=device)    # (2, 2)
+    logits, cache = model.run_with_cache(exemplars, labels)
+
+    print("logits:", tuple(logits.shape))                            # expect (2, 5, 5)
+    print("hooks:", list(model.hook_dict.keys()))
+    print("layer-1 pattern:", tuple(cache["hook_pattern.1"].shape))  # expect (2, 4, 5, 5)
+    print("params:", sum(p.numel() for p in model.parameters()))     # expect 198,656
+
+    W_O = model.layers[0].W_O.weight
+    head_sum = sum(cache["hook_z.0"][:, h] @ W_O[:, h * cfg.d_head:(h + 1) * cfg.d_head].T
+                   for h in range(cfg.n_heads))
+    print("head outputs sum to layer-0 output:",
+          torch.allclose(cache["hook_resid.0"] + head_sum, cache["hook_resid.1"], atol=1e-5))
