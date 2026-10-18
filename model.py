@@ -11,8 +11,8 @@ class Config:
     d_model: int =128
     n_heads: int =4
     d_head: int =32
-    n_layers: int =2
-    rope_base: int =10000.0
+    n_layers: int =1
+    rope_base: float =10000.0
 
     d_resnet: int =512
     tie_weights: bool =False
@@ -71,7 +71,7 @@ class MHA(nn.Module):
 
         q=hook_q(self.rope(q))
         k=hook_k(self.rope(k))
-        z=hook_v(v)
+        v=hook_v(v)
 
         scores= q @ k.transpose(-1,-2)/math.sqrt(self.d_head)
 
@@ -143,14 +143,14 @@ if __name__ == "__main__":
     model = AOT(cfg).to(device)
  
     B, P = 2, 2
-    exemplars = torch.randn(B, P + 1, cfg.d_resnet, device=device)   # (2, 3, 512)
-    labels = torch.randint(0, cfg.d_vocab, (B, P), device=device)    # (2, 2)
+    exemplars = torch.randn(B, P + 1, cfg.d_resnet, device=device)   
+    labels = torch.randint(0, cfg.d_vocab, (B, P), device=device)    
     logits, cache = model.run_with_cache(exemplars, labels)
 
-    print("logits:", tuple(logits.shape))                            # expect (2, 5, 5)
+    print("logits:", tuple(logits.shape))                            
     print("hooks:", list(model.hook_dict.keys()))
-    print("layer-1 pattern:", tuple(cache["hook_pattern.1"].shape))  # expect (2, 4, 5, 5)
-    print("params:", sum(p.numel() for p in model.parameters()))     # expect 198,656
+    #print("layer-1 pattern:", tuple(cache["hook_pattern.1"].shape))  
+    print("params:", sum(p.numel() for p in model.parameters()))     
 
     W_O = model.layers[0].W_O.weight
     head_sum = sum(cache["hook_z.0"][:, h] @ W_O[:, h * cfg.d_head:(h + 1) * cfg.d_head].T

@@ -10,5 +10,15 @@ __pycache__/
 .ipynb_checkpoints/
 .vscode/
 
+# Virtual environments
+.venv/
+venv/
+env/
+
+# OS and OneDrive files
+.DS_Store
+Thumbs.db
+desktop.ini
+
 # Old runs with linear eval intervals and an earlier log-interval run
 Runs/

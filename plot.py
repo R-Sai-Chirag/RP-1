@@ -9,12 +9,12 @@ from data import FSLSampler, label_pair_split, class_split
 from pathlib import Path
 
 SEED = 4
-PHASE = {1: (118_716, 280_007), 2: (112_495, 297_017), 3: (121_483, 282_265), 4: (96_334, 231_722)}
-HEATMAP_STEPS = {1: (3009, 5617, 8969), 2: (3009, 6232, 9448), 3: (3009, 5062, 8969), 4: (2444, 4805, 7674)}  
+PHASE = {0: (252_839, 494_409), 1: (262_579, 534_658), 2: (210_641, 520_616), 3: (169_606, 406_796), 4: (152_670, 387_749)}
+HEATMAP_STEPS = {0: (8083, 11043, 15088), 1: (8083, 11633, 16742), 2: (6565, 10484, 15893), 3: (5332, 8083, 12908), 4: (4805, 8083, 12254)}  
 
 PC_START, PC_END = PHASE[SEED]
-CKPT_DIR = Path(f"checkpoints/seed_{SEED}")
-OUT_DIR = Path(rf"C:\Users\saich\OneDrive\Desktop\RP-1\Graphs\seed_{SEED}")
+CKPT_DIR = Path(f"checkpoints/looped/seed_{SEED}")
+OUT_DIR = Path(rf"C:\Users\saich\OneDrive\Desktop\RP-1\Graphs\looped\seed_{SEED}")
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 SEQUENCES=1_000_000
 
@@ -98,10 +98,10 @@ train_ind_scores_2=np.array([line["train"]["induction"][2] for line in log])
 train_ind_scores_3=np.array([line["train"]["induction"][3] for line in log])
 
 fig, ax=plt.subplots(figsize=(7,4))
-ax.plot(seq, train_ind_scores_0, "r", label="L1H0")
-ax.plot(seq, train_ind_scores_1, "b", label="L1H1")
-ax.plot(seq, train_ind_scores_2, "g", label="L1H2")
-ax.plot(seq, train_ind_scores_3, "y", label="L1H3")
+ax.plot(seq, train_ind_scores_0, "r", label="Iteration 2, H0")
+ax.plot(seq, train_ind_scores_1, "b", label="Iteration 2, H1")
+ax.plot(seq, train_ind_scores_2, "g", label="Iteration 2, H2")
+ax.plot(seq, train_ind_scores_3, "y", label="Iteration 2, H3")
 ax.set_title("Induction strenght for different heads")
 ax.set_xlabel("Sequences")
 ax.axvspan(PC_START, PC_END, color="tab:blue", alpha=0.12, zorder=0, label="Phase change")
@@ -125,17 +125,17 @@ pt_score_3_pos3=np.array([line["train"]["pt_pos3"][3] for line in log])
 
 fig, (ax1, ax3) = plt.subplots(1, 2, figsize=(12, 4))
 
-ax1.plot(seq, pt_score_0, "r", label="L0H0")
-ax1.plot(seq, pt_score_1, "b", label="L0H1")
-ax1.plot(seq, pt_score_2, "g", label="L0H2")
-ax1.plot(seq, pt_score_3, "y", label="L0H3")
+ax1.plot(seq, pt_score_0, "r", label="Iteration 1, H0")
+ax1.plot(seq, pt_score_1, "b", label="Iteration 1, H1")
+ax1.plot(seq, pt_score_2, "g", label="Iteration 1, H2")
+ax1.plot(seq, pt_score_3, "y", label="Iteration 1, H3")
 ax1.axhline(0.5, color="grey", linestyle="--", label="Uniform attention")
 ax1.set_title("PT score at position 1 (labA → exA)")
 
-ax3.plot(seq, pt_score_0_pos3, "r", label="L0H0")
-ax3.plot(seq, pt_score_1_pos3, "b", label="L0H1")
-ax3.plot(seq, pt_score_2_pos3, "g", label="L0H2")
-ax3.plot(seq, pt_score_3_pos3, "y", label="L0H3")
+ax3.plot(seq, pt_score_0_pos3, "r", label="Iteration 1, H0")
+ax3.plot(seq, pt_score_1_pos3, "b", label="Iteration 1, H1")
+ax3.plot(seq, pt_score_2_pos3, "g", label="Iteration 1, H2")
+ax3.plot(seq, pt_score_3_pos3, "y", label="Iteration 1, H3")
 ax3.axhline(0.25, color="grey", linestyle="--", label="Uniform attention")
 ax3.set_title("PT score at position 3 (labB → exB)")
 
@@ -172,7 +172,7 @@ colors = ["r", "b", "g", "y"]
 
 fig, ax = plt.subplots(figsize=(7, 4))
 for h, c in enumerate(colors):
-    ax.plot(seq_prob, [r[f"L0H{h}_out"]["held_out"] for r in results], c, label=f"L0H{h}")
+    ax.plot(seq_prob, [r[f"L0H{h}_out"]["held_out"] for r in results], c, label=f"Iteration 1, H{h}")
 ax.set_xscale("log"); ax.set_xlabel("Sequences"); ax.set_ylabel("Retrieval accuracy")
 ax.set_title("Retrieval accuracy of exB at labB over training")
 ax.axvspan(PC_START, PC_END, color="tab:blue", alpha=0.12, zorder=0, label="Phase change")
@@ -182,8 +182,8 @@ plt.close(fig)
 
 fig, ax = plt.subplots(figsize=(7, 4))
 for h, c in enumerate(colors):
-    ax.plot(seq_prob, [r[f"L0H{h}_out"]["held_out"] for r in results], c, label=f"L0H{h} attend + copy")
-    ax.plot(seq_prob, [r[f"L0H{h}_ideal"]["held_out"] for r in results], c + "--", label=f"L0H{h} perfect attention")
+    ax.plot(seq_prob, [r[f"L0H{h}_out"]["held_out"] for r in results], c, label=f"Iteration 1, H{h} attend + copy")
+    ax.plot(seq_prob, [r[f"L0H{h}_ideal"]["held_out"] for r in results], c + "--", label=f"Iteration 1, H{h} perfect attention")
 ax.set_xscale("log"); ax.set_xlabel("Sequences"); ax.set_ylabel("Retrieval accuracy")
 ax.set_title("Copy circuit formation time")
 ax.axvspan(PC_START, PC_END, color="tab:blue", alpha=0.12, zorder=0, label="Phase change")
@@ -193,7 +193,7 @@ plt.close(fig)
 
 
 
-with open(CKPT_DIR / "patching_over_steps_allL0.jsonl") as f:
+with open(CKPT_DIR / "patching_over_steps.jsonl") as f:
     patch_logs=[json.loads(line) for line in f]
 
 k_patch_metric=[log["metric_k_path"] for log in patch_logs if log["metric_k_path"] is not None]
@@ -203,7 +203,7 @@ qk_patch_metric=[log["metric_qk_path"] for log in patch_logs if log["metric_qk_p
 import json
 import matplotlib.pyplot as plt
 
-with open(CKPT_DIR / "patching_over_steps_allL0.jsonl") as f:
+with open(CKPT_DIR / "patching_over_steps.jsonl") as f:
     logs = [json.loads(line) for line in f]
 logs = [log for log in logs if log["sequence"] > 0]        # a log axis cannot show 0
 seq = [log["sequence"] for log in logs]
@@ -242,7 +242,7 @@ plt.close(fig)
 import json
 import matplotlib.pyplot as plt
 
-with open(CKPT_DIR / "patching_over_steps_allL0.jsonl") as f:
+with open(CKPT_DIR / "patching_over_steps.jsonl") as f:
     logs = [json.loads(line) for line in f]
 logs = [log for log in logs if log["sequence"] > 0]        # a log axis cannot show 0
 seq = [log["sequence"] for log in logs]
@@ -253,14 +253,14 @@ fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 4))
 
 for h, color in enumerate(colors):
     metric = [log["metric_l1_head_patched"][h] for log in logs]
-    ax1.plot(seq, [m if m is not None else nan for m in metric], color, label=f"L1H{h}")
+    ax1.plot(seq, [m if m is not None else nan for m in metric], color, label=f"Iteration 2, H{h}")
 ax1.axhline(0, color="gray", lw=0.8)
 ax1.set_ylim(-1.05, 0.05)
 ax1.set_ylabel("Noising metric")
 ax1.set_title("Layer-1 head output patched (where gap > 10 SE)")
 
 for h, color in enumerate(colors):
-    ax2.plot(seq, [log["ld_l1_head_patched"][h] - log["ld_clean"] for log in logs], color, label=f"L1H{h}")
+    ax2.plot(seq, [log["ld_l1_head_patched"][h] - log["ld_clean"] for log in logs], color, label=f"Iteration 2, H{h}")
 ax2.plot(seq, [log["ld_corr"] - log["ld_clean"] for log in logs], "k--", label="Full corruption")
 ax2.axhline(0, color="gray", lw=0.8)
 ax2.set_xlim(left=5e4)

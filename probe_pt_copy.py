@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 FEATURES = "omniglot_features.pt"
-SEEDS = [1, 2, 3, 4]          # one training run per seed, in checkpoints/seed_{s}
+SEEDS = [0, 1, 2, 3, 4]          # one training run per seed, in checkpoints/seed_{s}
 SPLIT_SEED = 0                # must match SPLIT_SEED in train.py
 N_HEADS = 4
 D_HEAD = 32
@@ -14,7 +14,8 @@ EXB, LABB = 2, 3
 LAMBDA = 100.0
 N_TRAIN_CLASSES, N_TEST_CLASSES = 50, 100
 N_FIT, N_TEST = 4096, 4096
-BATCH = 32 
+BATCH = 32
+RUN = "looped"  
 
 def load_model(checkpoint, device):
     ckpt=torch.load(checkpoint, map_location=device)
@@ -45,7 +46,7 @@ def get_activations(model, exemplars, labels):
     B,T,D =resid0.shape
     resid1=cache["hook_resid.1"]
     
-    sites={"resid1_ln": model.layers[1].ln(resid1)[:, LABB]}
+    sites={"resid1_ln": model.layers[-1].ln(resid1)[:, LABB]}
     v=model.layers[0].W_V(model.layers[0].ln(resid0)).view(B, T, N_HEADS, D_HEAD)
 
     total = resid0[:, LABB].clone()       # to check the rebuild: skip connection + all 4 heads
@@ -76,7 +77,7 @@ def main():
     held_ex, held_lb, _, _ = FSLSampler(features, test_cls, train_pairs, device, seed=102).batch(N_TEST)
  
     for seed in SEEDS:
-        ckpt_dir = Path(f"checkpoints/seed_{seed}")
+        ckpt_dir = Path("checkpoints") / RUN / f"seed_{seed}"
         paths = sorted(ckpt_dir.glob("step_*.pt"), key=lambda p: int(p.stem.split("_")[1]))
         results = []
 

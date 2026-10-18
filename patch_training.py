@@ -11,7 +11,7 @@ PATCH_SEED = 123
 N_TRAIN_CLASSES, N_TEST_CLASSES = 50, 100
 BATCH=32
 SPLIT_SEED=0
-SEEDS = [1, ]
+SEEDS = [0, 1, 2, 3, 4]
 ALL_L0 = [0, 1, 2, 3]  
 
 def load_model(checkpoint, device):
@@ -23,14 +23,14 @@ def load_model(checkpoint, device):
 
 
 @torch.no_grad()
-def pos4_content(model, ex, labels, q, pt_heads):
+def pos4_content(model, ex, labels, q, heads):
     """Attention from position 4 to the two context exemplars, summed, for each PT head."""
     _, cache = model.run_with_cache(ex, labels, names_filter="hook_pattern.1")
     p = cache["hook_pattern.1"][:, :, 4, :]                  # (B, H, T)
     rows = torch.arange(len(q), device=p.device)
     match = p[rows, :, 2 * q].mean(0)                         # (H,)
     other = p[rows, :, 2 * (1 - q)].mean(0)                   # (H,)
-    return {"pos4_ex_mix": [(match + other)[h].item() for h in pt_heads]}
+    return {"pos4_ex_mix": [(match + other)[h].item() for h in heads]}
 
 @torch.no_grad()
 def l1_head_patch(model, base, head):
@@ -67,11 +67,11 @@ def main():
     train_pairs, _ = label_pair_split(Config().d_vocab, 0.8, SPLIT_SEED)
 
     for seed in SEEDS:
-        ckpt_dir = Path(f"checkpoints/seed_{seed}")
+        ckpt_dir = Path(f"checkpoints/looped/seed_{seed}")
         paths = sorted(ckpt_dir.glob("step_*.pt"), key=lambda p: int(p.stem.split("_")[1]))
 
 
-        with open(ckpt_dir / "patching_over_steps_allL0_IH_pos4.jsonl", "w") as f:
+        with open(ckpt_dir / "patching_over_steps.jsonl", "w") as f:
             for path in paths:
                 model, step=load_model(path, device=device)
                 sampler=FSLSampler(features, test_cls, train_pairs, device, seed=PATCH_SEED + 1)

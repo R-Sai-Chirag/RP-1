@@ -8,9 +8,9 @@ from model import AOT, Config
 from tqdm import tqdm
 import json
 
-SEED = 4
+SEED = 3
 FEATURES="omniglot_features.pt"
-CKPT_DIR=Path(f"checkpoints/seed_{SEED}")
+CKPT_DIR=Path(f"checkpoints/1_layer_baseline/seed_{SEED}")
 SEQUENCES=1_000_000
 BATCH=32
 LR=1e-5       
@@ -185,7 +185,6 @@ def main():
             # Restart the timing window AFTER eval, so ms/step measures training only.
             t_window, steps_in_window = time.time(), 0
  
-        if step in eval_steps:
             save_checkpoint(model, cfg, step, CKPT_DIR/ f"step_{step:06d}.pt")
  
     save_checkpoint(model, cfg, n_steps, CKPT_DIR / "final.pt")
