@@ -8,9 +8,8 @@ from model import AOT, Config
 from tqdm import tqdm
 import json
 
-SEED = 3
+SEED = 4
 FEATURES="omniglot_features.pt"
-CKPT_DIR=Path(f"checkpoints/1_layer_baseline/seed_{SEED}")
 SEQUENCES=1_000_000
 BATCH=32
 LR=1e-5       
@@ -21,6 +20,10 @@ N_EVALS = 200
 
 COMPILE   = True           
 FULLGRAPH = True 
+
+cfg = Config(step_signal=True)
+run_name = "looped_step" if cfg.step_signal else "looped"
+CKPT_DIR = Path(f"checkpoints/{run_name}/seed_{SEED}")
 
 def induction_strength(pattern, q):
     p=pattern[:,:,-1,:]
@@ -80,7 +83,6 @@ def save_checkpoint(model, cfg, step, path):
 def main():
     torch.manual_seed(SEED)
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    cfg = Config()
  
     features = torch.load(FEATURES)                            # (n_classes, n_exemplars, 512)
     train_cls, test_cls = class_split(len(features), N_TRAIN_CLASSES, N_TEST_CLASSES, SPLIT_SEED)
@@ -123,7 +125,7 @@ def main():
     log_path = CKPT_DIR/ "log.jsonl"
     log_path.unlink(missing_ok=True)
  
-    print(f"device={device}  steps={n_steps}  tie_weights={cfg.tie_weights}  "
+    print(f"device={device}  steps={n_steps}  tie_weights={cfg.tie_weights}  step_signal={cfg.step_signal}  "
           f"compile={use_compile}  params={sum(p.numel() for p in model.parameters()):,}")
     if use_compile:
         print("compiling... first few steps are slow while the graph is traced and captured")

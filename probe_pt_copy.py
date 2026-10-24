@@ -15,7 +15,7 @@ LAMBDA = 100.0
 N_TRAIN_CLASSES, N_TEST_CLASSES = 50, 100
 N_FIT, N_TEST = 4096, 4096
 BATCH = 32
-RUN = "looped"  
+RUN = "looped_step"  
 
 def load_model(checkpoint, device):
     ckpt=torch.load(checkpoint, map_location=device)
@@ -50,6 +50,9 @@ def get_activations(model, exemplars, labels):
     v=model.layers[0].W_V(model.layers[0].ln(resid0)).view(B, T, N_HEADS, D_HEAD)
 
     total = resid0[:, LABB].clone()       # to check the rebuild: skip connection + all 4 heads
+    if model.cfg.step_signal:              # iteration 2 adds step_signal[1] on top of resid0 (which already holds step_signal[0])
+        total += model.step_signal[1]
+        
     for h in range(N_HEADS):
         W_O_h = model.layers[0].W_O.weight[:, h * D_HEAD:(h + 1) * D_HEAD]   # (128, 32)  head h's slice of W_O
         v_h = v[:, :, h]                                            # (B, 5, 32) head h's values

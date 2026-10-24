@@ -67,7 +67,7 @@ def main():
     train_pairs, _ = label_pair_split(Config().d_vocab, 0.8, SPLIT_SEED)
 
     for seed in SEEDS:
-        ckpt_dir = Path(f"checkpoints/looped/seed_{seed}")
+        ckpt_dir = Path(f"checkpoints/looped_step/seed_{seed}")
         paths = sorted(ckpt_dir.glob("step_*.pt"), key=lambda p: int(p.stem.split("_")[1]))
 
 

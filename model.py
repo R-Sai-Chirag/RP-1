@@ -11,11 +11,12 @@ class Config:
     d_model: int =128
     n_heads: int =4
     d_head: int =32
-    n_layers: int =1
+    n_layers: int =2
     rope_base: float =10000.0
 
     d_resnet: int =512
-    tie_weights: bool =False
+    tie_weights: bool =True
+    step_signal: bool =False
 
 class RoPE(nn.Module):
     def __init__(self, d_head:int, n_ctx:int, rope_base:float):
@@ -41,6 +42,11 @@ class RoPE(nn.Module):
 
         return torch.stack([r1, r2], dim=-1).flatten(-2)
 
+def timestep_signal(n_step, d_model):
+    t= torch.arange(n_step).float()[:,None]
+    freq= 1 / (10000 ** (torch.arange(0, d_model, 2).float() / d_model))
+    angle=t * freq
+    return torch.cat([angle.sin(), angle.cos()], dim =-1)
 
 class MHA(nn.Module):
     def __init__(self, cfg:Config):
@@ -109,7 +115,7 @@ class AOT(HookedRootModule):
         self.embed=FSLEmbed(cfg)
 
         n_unique=1 if cfg.tie_weights else cfg.n_layers
-        self.layers=nn.ModuleList([MHA(cfg) for _ in range(n_unique)])
+        self.layers=nn.ModuleList([MHA(cfg) for _ in range(n_unique)])                   
 
         self.ln_final=nn.LayerNorm(cfg.d_model)
 
@@ -121,6 +127,9 @@ class AOT(HookedRootModule):
         self.hook_k=nn.ModuleList([HookPoint() for _ in range(cfg.n_layers)])
         self.hook_v=nn.ModuleList([HookPoint() for _ in range(cfg.n_layers)])
         self.hook_z=nn.ModuleList([HookPoint() for _ in range(cfg.n_layers)])
+
+        if cfg.step_signal:
+            self.register_buffer("step_signal", timestep_signal(cfg.n_layers, cfg.d_model), persistent=False) 
         
         self.setup()
 
@@ -128,7 +137,12 @@ class AOT(HookedRootModule):
         x=self.embed(exemplers, labels)
 
         for i in range(self.cfg.n_layers):
+
+            if self.cfg.step_signal:
+                x = x + self.step_signal[i]
+
             attn=self.layers[0 if self.cfg.tie_weights else i] ##If i tie the weights we have to select 0 i.e tha same layer every time.
+
             x=self.hook_resid[i](x) ##pick the object i'th out of 3 in hook_resid, and pass it through that object do that the tensor gets hooked.
             x= x + attn(x, self.hook_pattern[i], self.hook_q[i], self.hook_k[i], self.hook_v[i], self.hook_z[i])
 
@@ -155,5 +169,9 @@ if __name__ == "__main__":
     W_O = model.layers[0].W_O.weight
     head_sum = sum(cache["hook_z.0"][:, h] @ W_O[:, h * cfg.d_head:(h + 1) * cfg.d_head].T
                    for h in range(cfg.n_heads))
+    
+    resid1_expected = cache["hook_resid.0"] + head_sum
+    if cfg.step_signal:
+        resid1_expected = resid1_expected + model.step_signal[1]
     print("head outputs sum to layer-0 output:",
-          torch.allclose(cache["hook_resid.0"] + head_sum, cache["hook_resid.1"], atol=1e-5))
+          torch.allclose(resid1_expected, cache["hook_resid.1"], atol=1e-5))

@@ -183,7 +183,7 @@ def mean_ablate_head_by_q(model, base, layer=1, head=2):
         print(f"L{layer}H{head} mean-ablated, q={qv}: accuracy {result[qv]:.3f}")
     return result
 
-def ablate_H2_pos4(model, base):
+def ablate_pos4(model, base):
     def corrupt(act, hook):
         act[:, 1, 4]=act[:, 1, 4].mean(0)
         return act
@@ -196,7 +196,7 @@ def ablate_H2_pos4(model, base):
 def pos4_content(model, ex, labels, q, layer=0):
 
     _, cache = model.run_with_cache(ex, labels, names_filter=f"hook_pattern.{layer}")
-    p = cache[f"hook_pattern.{layer}"][:, :, 4, :]         
+    #p = cache[f"hook_pattern.{layer}"][:, :, 4, :]         
     #rows = torch.arange(len(q), device=p.device)
     print(cache[f"hook_pattern.{layer}"][:, 3, 4, :].mean(0))
 
@@ -208,7 +208,7 @@ def pos4_content(model, ex, labels, q, layer=0):
         #"query (self)":      p[:, :, 4].mean(0),
     #}
 
-CKPT = "checkpoints/looped/seed_4/final.pt"
+CKPT = "checkpoints/looped_step/seed_4/final.pt"
 def main():
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model = load_model(CKPT, device)
@@ -233,14 +233,14 @@ def main():
         #ld=path_patch(model, base, base["corr_z"], [0,1,2,3], [0,1,2,3], "qkv", positions=range(5))
         #print(f"\nall L0 -> all inputs of all L1 heads, all positions {noising_metric(ld, base['ld_clean'], base['ld_corr']):+.3f}")
         #IH_patching(model, base)
-        #IH_clamping(model, base["corr_ex"], base["labels"], base["q"], head=3)
+        #IH_clamping(model, base["corr_ex"], base["labels"], base["q"], head=0)
         #for qv in (0, 1):
             #m = base["q"] == qv
             #print(f"q={qv}", pos4_content(model, base["clean_ex"][m], base["labels"][m], base["q"][m], layer=0))
         
         #mean_ablate_head_by_q(model, base, layer=1, head=2)
         #print(pos4_content(model, base["clean_ex"], base["labels"], base["q"]))
-        #print(f"After corrupting pos 4 in iteration 1 the noising metric is:{ablate_H2_pos4(model, base)}")
+        #print(f"\nAfter corrupting pos 4 in iteration 1 the noising metric is:{ablate_pos4(model, base)}")
 
 if __name__=="__main__":
     main()

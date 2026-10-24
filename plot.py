@@ -9,12 +9,12 @@ from data import FSLSampler, label_pair_split, class_split
 from pathlib import Path
 
 SEED = 4
-PHASE = {0: (252_839, 494_409), 1: (262_579, 534_658), 2: (210_641, 520_616), 3: (169_606, 406_796), 4: (152_670, 387_749)}
-HEATMAP_STEPS = {0: (8083, 11043, 15088), 1: (8083, 11633, 16742), 2: (6565, 10484, 15893), 3: (5332, 8083, 12908), 4: (4805, 8083, 12254)}  
+PHASE = {0: (376_082, 672_796), 1: (598_649, 840_941), 2: (445_143, 720_852), 3: (465_754, 734_443), 4: (359_405, 594_528)}
+HEATMAP_STEPS = {0: (11633, 16742, 20614), 1: (18577, 22873, 26736), 2: (13597, 18577, 22873), 3: (14323, 18577, 22873), 4: (11043, 15088, 18577)}
 
 PC_START, PC_END = PHASE[SEED]
-CKPT_DIR = Path(f"checkpoints/looped/seed_{SEED}")
-OUT_DIR = Path(rf"C:\Users\saich\OneDrive\Desktop\RP-1\Graphs\looped\seed_{SEED}")
+CKPT_DIR = Path(f"checkpoints/looped_step/seed_{SEED}")
+OUT_DIR = Path(rf"C:\Users\saich\OneDrive\Desktop\RP-1\Graphs\looped_step\seed_{SEED}")
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 SEQUENCES=1_000_000
 
