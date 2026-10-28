@@ -169,7 +169,7 @@ def mean_ablate_head_by_q(model, base, layer=1, head=2):
     """Accuracy, split by q, when one head's output at pos4 is replaced by its batch mean.
     Inputs: base from baseline(). Output: dict q value -> accuracy (float)."""
     def mean_ablate(act, hook):
-        act[:, head, -1] = act[:, head, -1].mean(0)      # (B, d_head) ← (d_head,): the same vector for every sequence
+        act[:, head, 2] = act[:, head, 2].mean(0)      # (B, d_head) ← (d_head,): the same vector for every sequence
         return act
 
     logits = model.run_with_hooks(base["clean_ex"], base["labels"],
@@ -198,7 +198,7 @@ def pos4_content(model, ex, labels, q, layer=0):
     _, cache = model.run_with_cache(ex, labels, names_filter=f"hook_pattern.{layer}")
     #p = cache[f"hook_pattern.{layer}"][:, :, 4, :]         
     #rows = torch.arange(len(q), device=p.device)
-    print(cache[f"hook_pattern.{layer}"][:, 3, 4, :].mean(0))
+    print(cache[f"hook_pattern.{layer}"][:, 0, 4, :].mean(0))
 
     #return {
         #"matching exemplar": p[rows, :, 2 * q].mean(0),          
@@ -208,7 +208,7 @@ def pos4_content(model, ex, labels, q, layer=0):
         #"query (self)":      p[:, :, 4].mean(0),
     #}
 
-CKPT = "checkpoints/looped_step/seed_4/final.pt"
+CKPT = "checkpoints/looped_inject/seed_4/final.pt"
 def main():
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model = load_model(CKPT, device)
@@ -227,18 +227,18 @@ def main():
         #print(f"sanity check {noising_metric(ld, base['ld_clean'], base['ld_corr']):+.2e}")
 
         #path_grid(model, base, kinds)
-        for kinds in ("q", "k", "qk"):
-            joint_k_table(model,base, kinds)
+        #for kinds in ("q", "k", "v", "qk"):
+            #joint_k_table(model,base, kinds)
 
         #ld=path_patch(model, base, base["corr_z"], [0,1,2,3], [0,1,2,3], "qkv", positions=range(5))
         #print(f"\nall L0 -> all inputs of all L1 heads, all positions {noising_metric(ld, base['ld_clean'], base['ld_corr']):+.3f}")
         #IH_patching(model, base)
-        #IH_clamping(model, base["corr_ex"], base["labels"], base["q"], head=0)
-        #for qv in (0, 1):
-            #m = base["q"] == qv
-            #print(f"q={qv}", pos4_content(model, base["clean_ex"][m], base["labels"][m], base["q"][m], layer=0))
+        #IH_clamping(model, base["corr_ex"], base["labels"], base["q"], head=3)
+        for qv in (0, 1):
+            m = base["q"] == qv
+            print(f"q={qv}", pos4_content(model, base["clean_ex"][m], base["labels"][m], base["q"][m], layer=0))
         
-        #mean_ablate_head_by_q(model, base, layer=1, head=2)
+        #mean_ablate_head_by_q(model, base, layer=0, head=0)
         #print(pos4_content(model, base["clean_ex"], base["labels"], base["q"]))
         #print(f"\nAfter corrupting pos 4 in iteration 1 the noising metric is:{ablate_pos4(model, base)}")
 

@@ -21,8 +21,8 @@ N_EVALS = 200
 COMPILE   = True           
 FULLGRAPH = True 
 
-cfg = Config(step_signal=True)
-run_name = "looped_step" if cfg.step_signal else "looped"
+cfg = Config(input_injection=True)
+run_name = "looped_inject" if cfg.input_injection else ("looped_step" if cfg.step_signal else "looped")
 CKPT_DIR = Path(f"checkpoints/{run_name}/seed_{SEED}")
 
 def induction_strength(pattern, q):
@@ -125,7 +125,7 @@ def main():
     log_path = CKPT_DIR/ "log.jsonl"
     log_path.unlink(missing_ok=True)
  
-    print(f"device={device}  steps={n_steps}  tie_weights={cfg.tie_weights}  step_signal={cfg.step_signal}  "
+    print(f"device={device}  steps={n_steps}  tie_weights={cfg.tie_weights}  step_signal={cfg.step_signal}  input_injection={cfg.input_injection}"
           f"compile={use_compile}  params={sum(p.numel() for p in model.parameters()):,}")
     if use_compile:
         print("compiling... first few steps are slow while the graph is traced and captured")

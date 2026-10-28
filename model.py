@@ -17,6 +17,7 @@ class Config:
     d_resnet: int =512
     tie_weights: bool =True
     step_signal: bool =False
+    input_injection: bool = False
 
 class RoPE(nn.Module):
     def __init__(self, d_head:int, n_ctx:int, rope_base:float):
@@ -136,7 +137,12 @@ class AOT(HookedRootModule):
     def forward(self, exemplers, labels):
         x=self.embed(exemplers, labels)
 
+        x_embed=x
+
         for i in range(self.cfg.n_layers):
+
+            if self.cfg.input_injection and i > 0:
+                x = x + x_embed
 
             if self.cfg.step_signal:
                 x = x + self.step_signal[i]
@@ -171,6 +177,8 @@ if __name__ == "__main__":
                    for h in range(cfg.n_heads))
     
     resid1_expected = cache["hook_resid.0"] + head_sum
+    if cfg.input_injection:
+        resid1_expected = resid1_expected + model.embed(exemplars, labels)
     if cfg.step_signal:
         resid1_expected = resid1_expected + model.step_signal[1]
     print("head outputs sum to layer-0 output:",
