@@ -15,9 +15,11 @@ class Config:
     rope_base: float =10000.0
 
     d_resnet: int =512
-    tie_weights: bool =True
+    tie_weights: bool =False
     step_signal: bool =False
     input_injection: bool = False
+    step_mode: str = "full"
+    inject_mode: str ="full"
 
 class RoPE(nn.Module):
     def __init__(self, d_head:int, n_ctx:int, rope_base:float):
@@ -115,6 +117,10 @@ class AOT(HookedRootModule):
         self.cfg=cfg
         self.embed=FSLEmbed(cfg)
 
+        g = torch.Generator().manual_seed(1234)
+        direction = torch.randn(cfg.d_model, generator=g)
+        self.register_buffer("inject_dir", direction / direction.norm(), persistent=False)  
+
         n_unique=1 if cfg.tie_weights else cfg.n_layers
         self.layers=nn.ModuleList([MHA(cfg) for _ in range(n_unique)])                   
 
@@ -130,7 +136,22 @@ class AOT(HookedRootModule):
         self.hook_z=nn.ModuleList([HookPoint() for _ in range(cfg.n_layers)])
 
         if cfg.step_signal:
-            self.register_buffer("step_signal", timestep_signal(cfg.n_layers, cfg.d_model), persistent=False) 
+            steps = timestep_signal(cfg.n_layers, cfg.d_model)   # (n_layers, d_model)
+            shared = steps.mean(dim=0, keepdim=True)            # (1, d_model), this is m
+
+            if cfg.step_mode == "full":
+                table = steps     
+
+            elif cfg.step_mode == "norm_only":
+                table = shared.expand_as(steps).clone()      
+
+            elif cfg.step_mode == "signal_only":
+                table = steps - shared    
+
+            else:
+                raise ValueError(f"unknown step_mode: {cfg.step_mode}")
+
+            self.register_buffer("step_signal", table, persistent=False)
         
         self.setup()
 
@@ -139,10 +160,25 @@ class AOT(HookedRootModule):
 
         x_embed=x
 
+
+        if self.cfg.input_injection and self.cfg.inject_mode == "norm_only":
+            mean_norm = x_embed.norm(dim=-1).mean().detach()   
+            x_norm = mean_norm * self.inject_dir                 
+
         for i in range(self.cfg.n_layers):
 
             if self.cfg.input_injection and i > 0:
-                x = x + x_embed
+                if self.cfg.inject_mode == "full":
+                    x = x + x_embed
+
+                elif self.cfg.inject_mode == "norm_only":
+                    x = x + x_norm
+
+                elif self.cfg.inject_mode == "input_only":
+                    x = x + 0.25 * x_embed
+
+                else:
+                    raise ValueError(f"unknown inject_mode: {self.cfg.inject_mode}")
 
             if self.cfg.step_signal:
                 x = x + self.step_signal[i]

@@ -8,7 +8,6 @@ from model import AOT, Config
 from tqdm import tqdm
 import json
 
-SEED = 4
 FEATURES="omniglot_features.pt"
 SEQUENCES=1_000_000
 BATCH=32
@@ -21,9 +20,8 @@ N_EVALS = 200
 COMPILE   = True           
 FULLGRAPH = True 
 
-cfg = Config(input_injection=True)
-run_name = "looped_inject" if cfg.input_injection else ("looped_step" if cfg.step_signal else "looped")
-CKPT_DIR = Path(f"checkpoints/{run_name}/seed_{SEED}")
+cfg = Config(tie_weights=True, input_injection=True, inject_mode="input_only")
+run_name = "looped_inject_input_only"
 
 def induction_strength(pattern, q):
     p=pattern[:,:,-1,:]
@@ -157,6 +155,7 @@ def main():
             ms_per_step = 1000 * (time.time() - t_window) / steps_in_window
  
             rec = {
+                "seed": SEED,
                 "step": step,
                 "sequences": step * BATCH,
                 "train_loss": train_loss,
@@ -194,4 +193,6 @@ def main():
  
  
 if __name__ == "__main__":
-    main()
+    for SEED in [0,1,2,3,4]:
+        CKPT_DIR = Path(f"checkpoints/{run_name}/seed_{SEED}")
+        main()
