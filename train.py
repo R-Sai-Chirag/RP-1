@@ -20,8 +20,8 @@ N_EVALS = 200
 COMPILE   = True           
 FULLGRAPH = True 
 
-cfg = Config(tie_weights=True, input_injection=True, inject_mode="input_only")
-run_name = "looped_inject_input_only"
+cfg = Config(step_signal=True, step_mode="signal_only")
+run_name = "baseline_step_signal_only"
 
 def induction_strength(pattern, q):
     p=pattern[:,:,-1,:]
@@ -79,6 +79,7 @@ def save_checkpoint(model, cfg, step, path):
 
 
 def main():
+    torch._dynamo.reset()
     torch.manual_seed(SEED)
     device = "cuda" if torch.cuda.is_available() else "cpu"
  
@@ -124,7 +125,7 @@ def main():
     log_path.unlink(missing_ok=True)
  
     print(f"device={device}  steps={n_steps}  tie_weights={cfg.tie_weights}  step_signal={cfg.step_signal}  input_injection={cfg.input_injection}"
-          f"compile={use_compile}  params={sum(p.numel() for p in model.parameters()):,}")
+          f" compile={use_compile}  params={sum(p.numel() for p in model.parameters()):,}")
     if use_compile:
         print("compiling... first few steps are slow while the graph is traced and captured")
  
@@ -193,6 +194,6 @@ def main():
  
  
 if __name__ == "__main__":
-    for SEED in [0,1,2,3,4]:
+    for SEED in [1,2,3,4]:
         CKPT_DIR = Path(f"checkpoints/{run_name}/seed_{SEED}")
         main()

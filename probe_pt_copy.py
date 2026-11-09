@@ -9,7 +9,6 @@ FEATURES = "omniglot_features.pt"
 SEEDS = [0, 1, 2, 3, 4]          # one training run per seed, in checkpoints/seed_{s}
 SPLIT_SEED = 0                # must match SPLIT_SEED in train.py
 N_HEADS = 4
-D_HEAD = 32
 EXB, LABB = 2, 3
 LAMBDA = 100.0
 N_TRAIN_CLASSES, N_TEST_CLASSES = 50, 100
@@ -45,9 +44,10 @@ def get_activations(model, exemplars, labels):
     pattern=cache["hook_pattern.0"]
     B,T,D =resid0.shape
     resid1=cache["hook_resid.1"]
-    
+
+    D=model.cfg.d_head
     sites={"resid1_ln": model.layers[-1].ln(resid1)[:, LABB]}
-    v=model.layers[0].W_V(model.layers[0].ln(resid0)).view(B, T, N_HEADS, D_HEAD)
+    v=model.layers[0].W_V(model.layers[0].ln(resid0)).view(B, T, N_HEADS, D)
 
     total = resid0[:, LABB].clone()
     if model.cfg.input_injection:
@@ -56,7 +56,7 @@ def get_activations(model, exemplars, labels):
       total += model.step_signal[1]
         
     for h in range(N_HEADS):
-        W_O_h = model.layers[0].W_O.weight[:, h * D_HEAD:(h + 1) * D_HEAD]   # (128, 32)  head h's slice of W_O
+        W_O_h = model.layers[0].W_O.weight[:, h * D:(h + 1) * D]   # (128, 32)  head h's slice of W_O
         v_h = v[:, :, h]                                            # (B, 5, 32) head h's values
         attn_h = pattern[:, h, LABB]                                # (B, 5)     head h's attention from labB
 
