@@ -20,6 +20,8 @@ class Config:
     input_injection: bool = False
     step_mode: str = "full"
     inject_mode: str ="full"
+    norm_r: float = 5.334
+    dir_seed: int = 0
 
 class RoPE(nn.Module):
     def __init__(self, d_head:int, n_ctx:int, rope_base:float):
@@ -50,6 +52,10 @@ def timestep_signal(n_step, d_model):
     freq= 1 / (10000 ** (torch.arange(0, d_model, 2).float() / d_model))
     angle=t * freq
     return torch.cat([angle.sin(), angle.cos()], dim =-1)
+
+def center_unit(v):
+    v = v - v.mean()
+    return v / v.norm()
 
 class MHA(nn.Module):
     def __init__(self, cfg:Config):
@@ -148,6 +154,19 @@ class AOT(HookedRootModule):
             elif cfg.step_mode == "signal_only":
                 table = steps - shared    
 
+            elif cfg.step_mode == "shared":
+                u = center_unit(shared[0])
+                table = torch.stack([cfg.norm_r * u, cfg.norm_r * u])
+
+            elif cfg.step_mode == "shared_rand":
+                g = torch.Generator().manual_seed(cfg.dir_seed)
+                u = center_unit(torch.randn(cfg.d_model, generator=g))
+                table = torch.stack([cfg.norm_r * u, cfg.norm_r * u])
+
+            elif cfg.step_mode == "sign_flip":
+                u = center_unit(shared[0])
+                table = torch.stack([-cfg.norm_r * u, 3 * cfg.norm_r * u])
+
             else:
                 raise ValueError(f"unknown step_mode: {cfg.step_mode}")
 
@@ -219,3 +238,17 @@ if __name__ == "__main__":
         resid1_expected = resid1_expected + model.step_signal[1]
     print("head outputs sum to layer-0 output:",
           torch.allclose(resid1_expected, cache["hook_resid.1"], atol=1e-5))
+
+    def build(mode, **kw):
+        torch.manual_seed(0)
+        return AOT(Config(tie_weights=True, step_signal=True, step_mode=mode, **kw))
+
+    ex = torch.randn(4, 3, 512)
+    lb = torch.randint(0, 5, (4, 2))
+
+    old = build("norm_only")
+    new = build("shared")                              # r = 5.334, direction of m
+    print((old(ex, lb) - new(ex, lb)).abs().max())     # expect about 1e-5 or smaller
+
+    t = build("sign_flip").step_signal
+    print(t[0].norm(), (t[0] + t[1]).norm())           # expect 5.334 and 10.668

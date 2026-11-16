@@ -20,8 +20,8 @@ N_EVALS = 200
 COMPILE   = True           
 FULLGRAPH = True 
 
-cfg = Config(step_signal=True, step_mode="signal_only")
-run_name = "baseline_step_signal_only"
+RUNS = [("baseline_step_sign_flip", dict(step_mode="sign_flip"))]
+
 
 def induction_strength(pattern, q):
     p=pattern[:,:,-1,:]
@@ -170,8 +170,7 @@ def main():
                 f.write(json.dumps(rec) + "\n")
  
             ind = " ".join(f"{v:+.2f}" for v in rec["train"]["induction"])
-            # tqdm.write, not print: a plain print while the bar is active
-            # garbles the terminal line.
+
             tqdm.write(f"step {step:6d} | loss {rec['train']['loss']:.4f} "
                        f"| acc {rec['train']['acc']:.3f} "
                        f"| ex {rec['test_exemplars']['acc']:.3f} "
@@ -179,12 +178,11 @@ def main():
                        f"| induction {ind} "
                        f"| {ms_per_step:.2f} ms/step")
  
-            # Update the bar's text only here, where .item() already ran.
-            # Showing loss on EVERY step would force a GPU sync every step.
+
             pbar.set_postfix(loss=f"{rec['train']['loss']:.3f}",
                              acc=f"{rec['train']['acc']:.2f}", refresh=False)
  
-            # Restart the timing window AFTER eval, so ms/step measures training only.
+
             t_window, steps_in_window = time.time(), 0
  
             save_checkpoint(model, cfg, step, CKPT_DIR/ f"step_{step:06d}.pt")
@@ -194,6 +192,8 @@ def main():
  
  
 if __name__ == "__main__":
-    for SEED in [1,2,3,4]:
-        CKPT_DIR = Path(f"checkpoints/{run_name}/seed_{SEED}")
-        main()
+    for run_name, kw in RUNS:
+        for SEED in [0, 1, 2, 3, 4]:
+            cfg = Config(tie_weights=False, step_signal=True, dir_seed=1000 + SEED, **kw)
+            CKPT_DIR = Path(f"checkpoints/{run_name}/seed_{SEED}")
+            main()

@@ -198,7 +198,7 @@ def pos4_content(model, ex, labels, q, layer=0):
     _, cache = model.run_with_cache(ex, labels, names_filter=f"hook_pattern.{layer}")
     #p = cache[f"hook_pattern.{layer}"][:, :, 4, :]         
     #rows = torch.arange(len(q), device=p.device)
-    print(cache[f"hook_pattern.{layer}"][:, 0, 4, :].mean(0))
+    print(cache[f"hook_pattern.{layer}"][:, 1, 2, :].mean(0))
 
     #return {
         #"matching exemplar": p[rows, :, 2 * q].mean(0),          
@@ -208,7 +208,7 @@ def pos4_content(model, ex, labels, q, layer=0):
         #"query (self)":      p[:, :, 4].mean(0),
     #}
 
-CKPT = "checkpoints/looped_inject/seed_4/final.pt"
+CKPT = "checkpoints/looped_step_sign_flip/seed_1/final.pt"
 def main():
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model = load_model(CKPT, device)
