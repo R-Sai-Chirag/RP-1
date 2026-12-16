@@ -20,7 +20,7 @@ class Config:
     input_injection: bool = False
     step_mode: str = "full"
     inject_mode: str ="full"
-    norm_r: float = 5.334
+    norm_r: float = 5.334  # centered norm of mean sinusoidal step vector m (d_model=128, n_layers=2)
     dir_seed: int = 0
 
 class RoPE(nn.Module):
@@ -123,7 +123,7 @@ class AOT(HookedRootModule):
         self.cfg=cfg
         self.embed=FSLEmbed(cfg)
 
-        g = torch.Generator().manual_seed(1234)
+        g = torch.Generator().manual_seed(1234)  # fixed across seeds (unlike shared_rand, which uses cfg.dir_seed)
         direction = torch.randn(cfg.d_model, generator=g)
         self.register_buffer("inject_dir", direction / direction.norm(), persistent=False)  
 
@@ -143,7 +143,10 @@ class AOT(HookedRootModule):
 
         if cfg.step_signal:
             steps = timestep_signal(cfg.n_layers, cfg.d_model)   # (n_layers, d_model)
-            shared = steps.mean(dim=0, keepdim=True)            # (1, d_model), this is m
+            shared = steps.mean(dim=0, keepdim=True)            # (1, d_model)
+
+            if cfg.step_mode in ("shared", "shared_rand", "sign_flip"):
+                assert cfg.n_layers == 2, f"step_mode={cfg.step_mode!r} requires n_layers=2"
 
             if cfg.step_mode == "full":
                 table = steps     
@@ -194,7 +197,7 @@ class AOT(HookedRootModule):
                     x = x + x_norm
 
                 elif self.cfg.inject_mode == "input_only":
-                    x = x + 0.25 * x_embed
+                    x = x + 0.25 * x_embed  # scaled-down injection (small-norm control)
 
                 else:
                     raise ValueError(f"unknown inject_mode: {self.cfg.inject_mode}")
@@ -202,53 +205,11 @@ class AOT(HookedRootModule):
             if self.cfg.step_signal:
                 x = x + self.step_signal[i]
 
-            attn=self.layers[0 if self.cfg.tie_weights else i] ##If i tie the weights we have to select 0 i.e tha same layer every time.
+            attn=self.layers[0 if self.cfg.tie_weights else i] ##If i tie the weights we have to select 0 i.e the same layer every time.
 
-            x=self.hook_resid[i](x) ##pick the object i'th out of 3 in hook_resid, and pass it through that object do that the tensor gets hooked.
+            x=self.hook_resid[i](x) ##pick the object i'th out of 3 in hook_resid, and pass it through that object so that the tensor gets hooked.
             x= x + attn(x, self.hook_pattern[i], self.hook_q[i], self.hook_k[i], self.hook_v[i], self.hook_z[i])
 
         x=self.hook_resid[self.cfg.n_layers](x)
 
         return self.unembed(self.ln_final(x))
-
-if __name__ == "__main__":
-    torch.manual_seed(0)
-    cfg = Config()
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    model = AOT(cfg).to(device)
- 
-    B, P = 2, 2
-    exemplars = torch.randn(B, P + 1, cfg.d_resnet, device=device)   
-    labels = torch.randint(0, cfg.d_vocab, (B, P), device=device)    
-    logits, cache = model.run_with_cache(exemplars, labels)
-
-    print("logits:", tuple(logits.shape))                            
-    print("hooks:", list(model.hook_dict.keys()))
-    #print("layer-1 pattern:", tuple(cache["hook_pattern.1"].shape))  
-    print("params:", sum(p.numel() for p in model.parameters()))     
-
-    W_O = model.layers[0].W_O.weight
-    head_sum = sum(cache["hook_z.0"][:, h] @ W_O[:, h * cfg.d_head:(h + 1) * cfg.d_head].T
-                   for h in range(cfg.n_heads))
-    
-    resid1_expected = cache["hook_resid.0"] + head_sum
-    if cfg.input_injection:
-        resid1_expected = resid1_expected + model.embed(exemplars, labels)
-    if cfg.step_signal:
-        resid1_expected = resid1_expected + model.step_signal[1]
-    print("head outputs sum to layer-0 output:",
-          torch.allclose(resid1_expected, cache["hook_resid.1"], atol=1e-5))
-
-    def build(mode, **kw):
-        torch.manual_seed(0)
-        return AOT(Config(tie_weights=True, step_signal=True, step_mode=mode, **kw))
-
-    ex = torch.randn(4, 3, 512)
-    lb = torch.randint(0, 5, (4, 2))
-
-    old = build("norm_only")
-    new = build("shared")                              # r = 5.334, direction of m
-    print((old(ex, lb) - new(ex, lb)).abs().max())     # expect about 1e-5 or smaller
-
-    t = build("sign_flip").step_signal
-    print(t[0].norm(), (t[0] + t[1]).norm())           # expect 5.334 and 10.668

@@ -1,3 +1,4 @@
+import argparse
 from pathlib import Path
 import torch
 import torch.nn.functional as F
@@ -20,8 +21,6 @@ N_EVALS = 200
 COMPILE   = True           
 FULLGRAPH = True 
 
-RUNS = [("baseline_step_sign_flip", dict(step_mode="sign_flip"))]
-
 
 def induction_strength(pattern, q):
     p=pattern[:,:,-1,:]
@@ -32,9 +31,8 @@ def induction_strength(pattern, q):
     return (p.gather(2, idx_ok) - p.gather(2, idx_no)).squeeze(2).mean(0)
 
 def label_pt_score(pattern):
-    # pattern: (B, H, T, T) attention probabilities from hook_pattern.0
-    pos1 = pattern[:, :, 1, 0].mean(0)   # (H,)  label 1 -> exemplar 1, uniform = 0.5
-    pos3 = pattern[:, :, 3, 2].mean(0)   # (H,)  label 2 -> exemplar 2, uniform = 0.25
+    pos1 = pattern[:, :, 1, 0].mean(0)
+    pos3 = pattern[:, :, 3, 2].mean(0)
     return pos1, pos3
 
 
@@ -65,54 +63,40 @@ def evaluate(model, sampler, cfg, n_batches=8):
         "loss": loss_sum / n_batches,
         "acc": acc_sum / n_batches,
         "induction": (ind / n_batches).tolist(),
-        "pt_pos1": (pt1 / n_batches).tolist(),    # 4 floats, one per head
-        "pt_pos3": (pt3 / n_batches).tolist(),    # 4 floats, one per head
+        "pt_pos1": (pt1 / n_batches).tolist(),
+        "pt_pos3": (pt3 / n_batches).tolist(),
     }
 
 
 def save_checkpoint(model, cfg, step, path):
-    # asdict turns the Config dataclass into a plain dict, which torch.load's
-    # default weights_only=True accepts. Rebuild later with Config(**ckpt["cfg"]).
-    # model here is always the eager module, so there is no "_orig_mod." prefix
-    # to strip when loading.
     torch.save({"step": step, "cfg": asdict(cfg), "model": model.state_dict()}, path)
 
 
-def main():
+def main(cfg, seed, ckpt_dir, compile_model=COMPILE, overwrite=False):
     torch._dynamo.reset()
-    torch.manual_seed(SEED)
+    torch.manual_seed(seed)
     device = "cuda" if torch.cuda.is_available() else "cpu"
  
-    features = torch.load(FEATURES)                            # (n_classes, n_exemplars, 512)
+    features = torch.load(FEATURES, weights_only=True)                            # (n_classes, n_exemplars, 512)
     train_cls, test_cls = class_split(len(features), N_TRAIN_CLASSES, N_TEST_CLASSES, SPLIT_SEED)
     train_pairs, test_pairs = label_pair_split(cfg.d_vocab, 0.8, SPLIT_SEED)
  
-    # Three streams. Comparing them separates the two halves of the circuit:
-    # held-out classes stress matching, held-out label pairs stress copying.
     mk = lambda cls, pairs, s: FSLSampler(features, cls, pairs, device, seed=s)
-    train_s     = mk(train_cls, train_pairs, SEED)
+    train_s     = mk(train_cls, train_pairs, seed)
     test_exempl = mk(test_cls,  train_pairs, SPLIT_SEED + 1)
     test_relbl  = mk(train_cls, test_pairs,  SPLIT_SEED + 2)
  
     model = AOT(cfg).to(device)
  
-    # fused=True: one CUDA kernel updates all parameters. Same Adam update rule,
-    # so training dynamics are unchanged - only the implementation differs.
     opt = torch.optim.Adam(model.parameters(), lr=LR, betas=(0.9, 0.999),
                            fused=(device == "cuda"))
  
-    # The loss lives INSIDE the compiled function, so it gets fused too.
-    # We compile this function rather than the model itself, which keeps
-    # `model` a plain eager module: hooks work on it, and its state_dict is clean.
     def loss_fn(ex, lb, tgt):
         logits = model(ex, lb)
         return F.cross_entropy(logits[:, -1], tgt)   
  
-    use_compile = COMPILE and device == "cuda"       
+    use_compile = compile_model and device == "cuda"       
     if use_compile:
-        # reduce-overhead = capture CUDA graphs. Right for small, fixed-shape
-        # models where launch cost dominates. Shapes never change here
-        # (B=32, T=5), so dynamic=False.
         train_step = torch.compile(loss_fn, mode="reduce-overhead",
                                    dynamic=False, fullgraph=FULLGRAPH)
     else:
@@ -120,8 +104,10 @@ def main():
  
     n_steps = SEQUENCES // BATCH
     eval_steps = {round(n_steps ** (i / (N_EVALS - 1))) for i in range(N_EVALS)}
-    CKPT_DIR.mkdir(exist_ok=True, parents=True)
-    log_path = CKPT_DIR/ "log.jsonl"
+    ckpt_dir.mkdir(exist_ok=True, parents=True)
+    log_path = ckpt_dir / "log.jsonl"
+    if log_path.exists() and not overwrite:
+        raise FileExistsError(f"{log_path} already exists; pass --overwrite to replace it")
     log_path.unlink(missing_ok=True)
  
     print(f"device={device}  steps={n_steps}  tie_weights={cfg.tie_weights}  step_signal={cfg.step_signal}  input_injection={cfg.input_injection}"
@@ -132,15 +118,11 @@ def main():
     t0 = time.time()
     t_window, steps_in_window = time.time(), 0
  
-    # The bar shows progress and ETA. Its rate includes eval pauses, so it is
-    # NOT the speed measurement - ms/step below is, because it excludes eval.
-    save_checkpoint(model, cfg, 0, CKPT_DIR / "step_000000.pt")
+    save_checkpoint(model, cfg, 0, ckpt_dir / "step_000000.pt")
     pbar = tqdm(range(1, n_steps + 1), desc="train", dynamic_ncols=True)
  
     for step in pbar:
         if use_compile:
-            # Tells the CUDA-graph runtime a new iteration begins, so it may
-            # safely reuse the previous step's output buffers.
             torch.compiler.cudagraph_mark_step_begin()
  
         ex, lb, tgt, _ = train_s.batch(BATCH)
@@ -152,11 +134,11 @@ def main():
         steps_in_window += 1
  
         if step in eval_steps:
-            train_loss = loss.item()   # .item() waits for the GPU, so timing below is honest
+            train_loss = loss.item()
             ms_per_step = 1000 * (time.time() - t_window) / steps_in_window
  
             rec = {
-                "seed": SEED,
+                "seed": seed,
                 "step": step,
                 "sequences": step * BATCH,
                 "train_loss": train_loss,
@@ -185,15 +167,40 @@ def main():
 
             t_window, steps_in_window = time.time(), 0
  
-            save_checkpoint(model, cfg, step, CKPT_DIR/ f"step_{step:06d}.pt")
+            save_checkpoint(model, cfg, step, ckpt_dir / f"step_{step:06d}.pt")
  
-    save_checkpoint(model, cfg, n_steps, CKPT_DIR / "final.pt")
+    save_checkpoint(model, cfg, n_steps, ckpt_dir / "final.pt")
     print(f"done in {(time.time() - t0) / 60:.1f} min")
  
  
 if __name__ == "__main__":
-    for run_name, kw in RUNS:
-        for SEED in [0, 1, 2, 3, 4]:
-            cfg = Config(tie_weights=False, step_signal=True, dir_seed=1000 + SEED, **kw)
-            CKPT_DIR = Path(f"checkpoints/{run_name}/seed_{SEED}")
-            main()
+    p = argparse.ArgumentParser()
+    p.add_argument("--run", required=True)
+    p.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2, 3, 4])
+    p.add_argument("--out-dir", type=Path, default=Path("checkpoints"))
+    p.add_argument("--n-layers", type=int, default=2)
+    p.add_argument("--d-head", type=int, default=32)
+    p.add_argument("--tie-weights", action="store_true")
+    p.add_argument("--step-signal", action="store_true")
+    p.add_argument("--step-mode", default="full")
+    p.add_argument("--norm-r", type=float, default=5.334)
+    p.add_argument("--input-injection", action="store_true")
+    p.add_argument("--inject-mode", default="full")
+    p.add_argument("--no-compile", action="store_true")
+    p.add_argument("--overwrite", action="store_true")
+    args = p.parse_args()
+
+    for seed in args.seeds:
+        cfg = Config(
+            n_layers=args.n_layers,
+            d_head=args.d_head,
+            tie_weights=args.tie_weights,
+            step_signal=args.step_signal,
+            step_mode=args.step_mode,
+            norm_r=args.norm_r,
+            input_injection=args.input_injection,
+            inject_mode=args.inject_mode,
+            dir_seed=1000 + seed,
+        )
+        ckpt_dir = args.out_dir / args.run / f"seed_{seed}"
+        main(cfg, seed, ckpt_dir, compile_model=not args.no_compile, overwrite=args.overwrite)

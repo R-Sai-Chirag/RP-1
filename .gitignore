@@ -1,4 +1,4 @@
-# Model checkpoints and features: large, and you can regenerate them
+# Checkpoints and extracted features
 *.pt
 
 # Raw Omniglot download
@@ -20,5 +20,8 @@ env/
 Thumbs.db
 desktop.ini
 
-# Old runs with linear eval intervals and an earlier log-interval run
+# Old runs
 Runs/
+
+# Generated plots
+graphs/

@@ -1,3 +1,4 @@
+import argparse
 import torch
 import torch.nn.functional as F
 from data import FSLSampler, label_pair_split, class_split
@@ -6,9 +7,8 @@ import json
 from pathlib import Path
 
 FEATURES = "omniglot_features.pt"
-SEEDS = [0, 1, 2, 3, 4]          # one training run per seed, in checkpoints/seed_{s}
-SPLIT_SEED = 0                # must match SPLIT_SEED in train.py
-N_HEADS = 4
+SEEDS = [0, 1, 2, 3, 4]
+SPLIT_SEED = 0
 EXB, LABB = 2, 3
 LAMBDA = 100.0
 N_TRAIN_CLASSES, N_TEST_CLASSES = 50, 100
@@ -17,7 +17,7 @@ BATCH = 32
 RUN = "looped_inject"  
 
 def load_model(checkpoint, device):
-    ckpt=torch.load(checkpoint, map_location=device)
+    ckpt=torch.load(checkpoint, map_location=device, weights_only=True)
     model=AOT(Config(**ckpt["cfg"])).to(device=device)
     model.load_state_dict(ckpt["model"])
     model.eval()
@@ -45,9 +45,10 @@ def get_activations(model, exemplars, labels):
     B,T,D =resid0.shape
     resid1=cache["hook_resid.1"]
 
+    H=model.cfg.n_heads
     D=model.cfg.d_head
     sites={"resid1_ln": model.layers[-1].ln(resid1)[:, LABB]}
-    v=model.layers[0].W_V(model.layers[0].ln(resid0)).view(B, T, N_HEADS, D)
+    v=model.layers[0].W_V(model.layers[0].ln(resid0)).view(B, T, H, D)
 
     total = resid0[:, LABB].clone()
     if model.cfg.input_injection:
@@ -55,13 +56,13 @@ def get_activations(model, exemplars, labels):
     if model.cfg.step_signal:
       total += model.step_signal[1]
         
-    for h in range(N_HEADS):
-        W_O_h = model.layers[0].W_O.weight[:, h * D:(h + 1) * D]   # (128, 32)  head h's slice of W_O
-        v_h = v[:, :, h]                                            # (B, 5, 32) head h's values
-        attn_h = pattern[:, h, LABB]                                # (B, 5)     head h's attention from labB
+    for h in range(H):
+        W_O_h = model.layers[0].W_O.weight[:, h * D:(h + 1) * D]   # (128, 32)
+        v_h = v[:, :, h]                                            # (B, 5, 32)
+        attn_h = pattern[:, h, LABB]                                # (B, 5)
 
-        z_h = (attn_h[:, :, None] * v_h).sum(dim=1)   # (B, 32)  attention-weighted sum of values
-        out_h = z_h @ W_O_h.T                         # (B, 128) what head h wrote at labB
+        z_h = (attn_h[:, :, None] * v_h).sum(dim=1)   # (B, 32)
+        out_h = z_h @ W_O_h.T                         # (B, 128)
         total += out_h
 
         sites[f"L0H{h}_out"] = out_h
@@ -71,19 +72,26 @@ def get_activations(model, exemplars, labels):
     return sites  
 
 def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--run", default=RUN)
+    p.add_argument("--seeds", type=int, nargs="+", default=SEEDS)
+    p.add_argument("--ckpt-dir", type=Path, default=Path("checkpoints"))
+    args = p.parse_args()
+
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    features = torch.load(FEATURES)
+    features = torch.load(FEATURES, weights_only=True)
     train_cls, test_cls = class_split(len(features), N_TRAIN_CLASSES, N_TEST_CLASSES, SPLIT_SEED)
     train_pairs, _ = label_pair_split(Config().d_vocab, 0.8, SPLIT_SEED)
  
-    # Drawn once, reused at every checkpoint, so changes across the curve come from the weights only.
     fit_ex, fit_lb, _, _ = FSLSampler(features, train_cls, train_pairs, device, seed=100).batch(N_FIT)
     iid_ex, iid_lb, _, _ = FSLSampler(features, train_cls, train_pairs, device, seed=101).batch(N_TEST)
     held_ex, held_lb, _, _ = FSLSampler(features, test_cls, train_pairs, device, seed=102).batch(N_TEST)
  
-    for seed in SEEDS:
-        ckpt_dir = Path("checkpoints") / RUN / f"seed_{seed}"
+    for seed in args.seeds:
+        ckpt_dir = args.ckpt_dir / args.run / f"seed_{seed}"
         paths = sorted(ckpt_dir.glob("step_*.pt"), key=lambda p: int(p.stem.split("_")[1]))
+        if not paths:
+            raise FileNotFoundError(f"no step_*.pt checkpoints found in {ckpt_dir}")
         results = []
 
         for path in paths:
@@ -100,7 +108,7 @@ def main():
                     "held_out": retrieval_accuracy(probe, X_held[site], held_ex),
                 }
             results.append(rec)
-            summary = "  ".join(f"H{h} {rec[f'L0H{h}_out']['held_out']:.2f}" for h in range(N_HEADS))
+            summary = "  ".join(f"H{h} {rec[f'L0H{h}_out']['held_out']:.2f}" for h in range(model.cfg.n_heads))
             print(f"seed {seed} | step {step:6d} | held-out out-probe  {summary}")
 
         with open(ckpt_dir / "probe_results.json", "w") as f:

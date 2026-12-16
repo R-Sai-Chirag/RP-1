@@ -1,3 +1,4 @@
+import argparse
 import torch
 import json
 from model import AOT, Config
@@ -15,7 +16,7 @@ SEEDS = [0, 1, 2, 3, 4]
 ALL_L0 = [0, 1, 2, 3]  
 
 def load_model(checkpoint, device):
-    ckpt=torch.load(checkpoint, map_location=device)
+    ckpt=torch.load(checkpoint, map_location=device, weights_only=True)
     model=AOT(Config(**ckpt["cfg"])).to(device=device)
     model.load_state_dict(ckpt["model"])
     model.eval()
@@ -61,14 +62,22 @@ def measure(model, base, pt_heads):
 
 
 def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--run", default="looped_inject")
+    p.add_argument("--seeds", type=int, nargs="+", default=SEEDS)
+    p.add_argument("--ckpt-dir", type=Path, default=Path("checkpoints"))
+    args = p.parse_args()
+
     device="cuda" if torch.cuda.is_available() else "cpu"
-    features = torch.load(FEATURES)
+    features = torch.load(FEATURES, weights_only=True)
     _, test_cls = class_split(len(features), N_TRAIN_CLASSES, N_TEST_CLASSES, SPLIT_SEED)
     train_pairs, _ = label_pair_split(Config().d_vocab, 0.8, SPLIT_SEED)
 
-    for seed in SEEDS:
-        ckpt_dir = Path(f"checkpoints/looped_inject/seed_{seed}")
+    for seed in args.seeds:
+        ckpt_dir = args.ckpt_dir / args.run / f"seed_{seed}"
         paths = sorted(ckpt_dir.glob("step_*.pt"), key=lambda p: int(p.stem.split("_")[1]))
+        if not paths:
+            raise FileNotFoundError(f"no step_*.pt checkpoints found in {ckpt_dir}")
 
 
         with open(ckpt_dir / "patching_over_steps.jsonl", "w") as f:

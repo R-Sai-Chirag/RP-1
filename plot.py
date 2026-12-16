@@ -1,6 +1,6 @@
+import argparse
 import matplotlib.pyplot as plt
 import numpy as np 
-import pandas as pd
 import json
 import torch
 from model import AOT, Config
@@ -8,20 +8,28 @@ from data import FSLSampler, label_pair_split, class_split
 
 from pathlib import Path
 
-SEED = 4
+p = argparse.ArgumentParser()
+p.add_argument("--run", default="looped_inject")
+p.add_argument("--seed", type=int, default=4)
+p.add_argument("--ckpt-dir", type=Path, default=None)
+p.add_argument("--out-dir", type=Path, default=None)
+p.add_argument("--phase", type=int, nargs=2, default=None)
+p.add_argument("--heatmap-steps", type=int, nargs=3, default=None)
+args = p.parse_args()
+
+SEED = args.seed
 PHASE = {0: (395_512, 760_646), 1: (430_677, 790_462), 2: (344_733, 729_097), 3: (281_789, 640_551), 4: (229_849, 558_539)}
 HEATMAP_STEPS = {0: (12254, 18577, 24094), 1: (13597, 19569, 24094), 2: (11043, 16742, 22873), 3: (8969, 12908, 19569), 4: (7285, 11633, 17636)}
 
-PC_START, PC_END = PHASE[SEED]
-CKPT_DIR = Path(f"checkpoints/looped_inject/seed_{SEED}")
-OUT_DIR = Path(rf"C:\Users\saich\OneDrive\Desktop\RP-1\Graphs\looped_inject\seed_{SEED}")
+PC_START, PC_END = args.phase if args.phase is not None else PHASE[SEED]
+CKPT_DIR = args.ckpt_dir if args.ckpt_dir is not None else Path(f"checkpoints/{args.run}/seed_{SEED}")
+OUT_DIR = args.out_dir if args.out_dir is not None else Path(f"graphs/{args.run}/seed_{SEED}")
 OUT_DIR.mkdir(parents=True, exist_ok=True)
-SEQUENCES=1_000_000
 
 with open(CKPT_DIR / "log.jsonl") as f:
     log=[json.loads(line) for line in f]
 
-train_loss= np.array([line["train"]["loss"] for line in log])   # was line["train_loss"]
+train_loss= np.array([line["train"]["loss"] for line in log])
 test_exemplar_loss= np.array([line["test_exemplars"]["loss"] for line in log])
 test_relabel_loss= np.array([line["test_relabel"]["loss"] for line in log])
 seq= np.array([line["sequences"] for line in log])
@@ -44,7 +52,7 @@ plt.close(fig)
 
 @torch.no_grad()
 def PT_Pattern(ckpt_path, sampler, device, layer, n_batches):
-    ckpt=torch.load(ckpt_path)
+    ckpt=torch.load(ckpt_path, map_location=device, weights_only=True)
     model = AOT(Config(**ckpt["cfg"])).to(device)
     model.load_state_dict(ckpt["model"])
     model.eval()
@@ -53,20 +61,24 @@ def PT_Pattern(ckpt_path, sampler, device, layer, n_batches):
     for _ in range(n_batches):
         ex, lb, _, _ = sampler.batch(32)
         _, cache = model.run_with_cache(ex, lb, names_filter=f"hook_pattern.{layer}")
-        total = total + cache[f"hook_pattern.{layer}"].mean(0)    # (B,4,5,5) → (4,5,5)
+        total = total + cache[f"hook_pattern.{layer}"].mean(0)
     return (total / n_batches).cpu()
 
-features = torch.load("omniglot_features.pt")
+device = "cuda" if torch.cuda.is_available() else "cpu"
+features = torch.load("omniglot_features.pt", weights_only=True)
 train_cls, _ = class_split(len(features), 50, 100, 0)
 train_pairs, _ = label_pair_split(5, 0.8, 0)
 
 def make_sampler():
-    return FSLSampler(features, train_cls, train_pairs, "cuda", seed=123)
+    return FSLSampler(features, train_cls, train_pairs, device, seed=123)
 
-before, during, after = HEATMAP_STEPS[SEED]
-pre_pt_pattern    = PT_Pattern(CKPT_DIR / f"step_{before:06d}.pt", make_sampler(), "cuda", 0, 8)
-during_pt_pattern = PT_Pattern(CKPT_DIR / f"step_{during:06d}.pt", make_sampler(), "cuda", 0, 8)
-post_pt_pattern   = PT_Pattern(CKPT_DIR / f"step_{after:06d}.pt", make_sampler(), "cuda", 0, 8)
+before, during, after = args.heatmap_steps if args.heatmap_steps is not None else HEATMAP_STEPS[SEED]
+tie_weights = torch.load(CKPT_DIR / f"step_{before:06d}.pt", map_location="cpu", weights_only=True)["cfg"]["tie_weights"]
+L0 = "Iteration 1" if tie_weights else "Layer 0"
+L1 = "Iteration 2" if tie_weights else "Layer 1"
+pre_pt_pattern    = PT_Pattern(CKPT_DIR / f"step_{before:06d}.pt", make_sampler(), device, 0, 8)
+during_pt_pattern = PT_Pattern(CKPT_DIR / f"step_{during:06d}.pt", make_sampler(), device, 0, 8)
+post_pt_pattern   = PT_Pattern(CKPT_DIR / f"step_{after:06d}.pt", make_sampler(), device, 0, 8)
 
 pt_stack=torch.stack([pre_pt_pattern,during_pt_pattern,post_pt_pattern]).numpy()
 
@@ -98,11 +110,11 @@ train_ind_scores_2=np.array([line["train"]["induction"][2] for line in log])
 train_ind_scores_3=np.array([line["train"]["induction"][3] for line in log])
 
 fig, ax=plt.subplots(figsize=(7,4))
-ax.plot(seq, train_ind_scores_0, "r", label="Iteration 2, H0")
-ax.plot(seq, train_ind_scores_1, "b", label="Iteration 2, H1")
-ax.plot(seq, train_ind_scores_2, "g", label="Iteration 2, H2")
-ax.plot(seq, train_ind_scores_3, "y", label="Iteration 2, H3")
-ax.set_title("Induction strenght for different heads")
+ax.plot(seq, train_ind_scores_0, "r", label=f"{L1}, H0")
+ax.plot(seq, train_ind_scores_1, "b", label=f"{L1}, H1")
+ax.plot(seq, train_ind_scores_2, "g", label=f"{L1}, H2")
+ax.plot(seq, train_ind_scores_3, "y", label=f"{L1}, H3")
+ax.set_title("Induction strength for different heads")
 ax.set_xlabel("Sequences")
 ax.axvspan(PC_START, PC_END, color="tab:blue", alpha=0.12, zorder=0, label="Phase change")
 ax.set_xscale('log')
@@ -125,17 +137,17 @@ pt_score_3_pos3=np.array([line["train"]["pt_pos3"][3] for line in log])
 
 fig, (ax1, ax3) = plt.subplots(1, 2, figsize=(12, 4))
 
-ax1.plot(seq, pt_score_0, "r", label="Iteration 1, H0")
-ax1.plot(seq, pt_score_1, "b", label="Iteration 1, H1")
-ax1.plot(seq, pt_score_2, "g", label="Iteration 1, H2")
-ax1.plot(seq, pt_score_3, "y", label="Iteration 1, H3")
+ax1.plot(seq, pt_score_0, "r", label=f"{L0}, H0")
+ax1.plot(seq, pt_score_1, "b", label=f"{L0}, H1")
+ax1.plot(seq, pt_score_2, "g", label=f"{L0}, H2")
+ax1.plot(seq, pt_score_3, "y", label=f"{L0}, H3")
 ax1.axhline(0.5, color="grey", linestyle="--", label="Uniform attention")
 ax1.set_title("PT score at position 1 (labA → exA)")
 
-ax3.plot(seq, pt_score_0_pos3, "r", label="Iteration 1, H0")
-ax3.plot(seq, pt_score_1_pos3, "b", label="Iteration 1, H1")
-ax3.plot(seq, pt_score_2_pos3, "g", label="Iteration 1, H2")
-ax3.plot(seq, pt_score_3_pos3, "y", label="Iteration 1, H3")
+ax3.plot(seq, pt_score_0_pos3, "r", label=f"{L0}, H0")
+ax3.plot(seq, pt_score_1_pos3, "b", label=f"{L0}, H1")
+ax3.plot(seq, pt_score_2_pos3, "g", label=f"{L0}, H2")
+ax3.plot(seq, pt_score_3_pos3, "y", label=f"{L0}, H3")
 ax3.axhline(0.25, color="grey", linestyle="--", label="Uniform attention")
 ax3.set_title("PT score at position 3 (labB → exB)")
 
@@ -157,7 +169,7 @@ fig, ax=plt.subplots(figsize=(7,4))
 ax.plot(seq, test_acc, "orange")
 ax.set_xscale("log")
 ax.axvspan(PC_START, PC_END, color="tab:blue", alpha=0.12, zorder=0, label="Phase change")
-ax.axhline(0.51+-0.005, color="gray", linestyle="--", linewidth=1,
+ax.axhspan(0.505, 0.515, color="gray", alpha=0.2,
            label="Two-label plateau")
 ax.set_xlabel("Sequences")
 ax.set_ylabel("Test Accuracy")
@@ -165,25 +177,26 @@ ax.legend()
 fig.savefig(OUT_DIR /"test_acc.png", dpi=200, bbox_inches="tight")
 plt.close(fig)
 
-results = json.load(open(CKPT_DIR / "probe_results.json"))
+with open(CKPT_DIR / "probe_results.json") as f:
+    results = json.load(f)
 seq_prob=[r["sequences"] for r in results]
 
 colors = ["r", "b", "g", "y"]
 
 fig, ax = plt.subplots(figsize=(7, 4))
 for h, c in enumerate(colors):
-    ax.plot(seq_prob, [r[f"L0H{h}_out"]["held_out"] for r in results], c, label=f"Iteration 1, H{h}")
+    ax.plot(seq_prob, [r[f"L0H{h}_out"]["held_out"] for r in results], c, label=f"{L0}, H{h}")
 ax.set_xscale("log"); ax.set_xlabel("Sequences"); ax.set_ylabel("Retrieval accuracy")
 ax.set_title("Retrieval accuracy of exB at labB over training")
 ax.axvspan(PC_START, PC_END, color="tab:blue", alpha=0.12, zorder=0, label="Phase change")
 ax.legend()
-fig.savefig(OUT_DIR / "probe_train_acc.png", dpi=200, bbox_inches="tight")
+fig.savefig(OUT_DIR / "probe_held_out_acc.png", dpi=200, bbox_inches="tight")
 plt.close(fig)
 
 fig, ax = plt.subplots(figsize=(7, 4))
 for h, c in enumerate(colors):
-    ax.plot(seq_prob, [r[f"L0H{h}_out"]["held_out"] for r in results], c, label=f"Iteration 1, H{h} attend + copy")
-    ax.plot(seq_prob, [r[f"L0H{h}_ideal"]["held_out"] for r in results], c + "--", label=f"Iteration 1, H{h} perfect attention")
+    ax.plot(seq_prob, [r[f"L0H{h}_out"]["held_out"] for r in results], c, label=f"{L0}, H{h} attend + copy")
+    ax.plot(seq_prob, [r[f"L0H{h}_ideal"]["held_out"] for r in results], c + "--", label=f"{L0}, H{h} perfect attention")
 ax.set_xscale("log"); ax.set_xlabel("Sequences"); ax.set_ylabel("Retrieval accuracy")
 ax.set_title("Copy circuit formation time")
 ax.axvspan(PC_START, PC_END, color="tab:blue", alpha=0.12, zorder=0, label="Phase change")
@@ -192,24 +205,15 @@ fig.savefig(OUT_DIR / "out_ideal_acc.png", dpi=200, bbox_inches="tight")
 plt.close(fig)
 
 
-
-with open(CKPT_DIR / "patching_over_steps.jsonl") as f:
-    patch_logs=[json.loads(line) for line in f]
-
-k_patch_metric=[log["metric_k_path"] for log in patch_logs if log["metric_k_path"] is not None]
-q_patch_metric=[log["metric_q_path"] for log in patch_logs if log["metric_q_path"] is not None]
-qk_patch_metric=[log["metric_qk_path"] for log in patch_logs if log["metric_qk_path"] is not None]
-
-import json
-import matplotlib.pyplot as plt
-
-with open(CKPT_DIR / "patching_over_steps.jsonl") as f:
+patch_path = CKPT_DIR / "patching_over_steps_allL0.jsonl"
+if not patch_path.exists():
+    patch_path = CKPT_DIR / "patching_over_steps.jsonl"
+with open(patch_path) as f:
     logs = [json.loads(line) for line in f]
-logs = [log for log in logs if log["sequence"] > 0]        # a log axis cannot show 0
+logs = [log for log in logs if log["sequence"] > 0]
 seq = [log["sequence"] for log in logs]
 
 def series(key):
-    """Values of one field, with NaN where the metric was not computed (matplotlib leaves a gap)."""
     return [log[key] if log[key] is not None else float("nan") for log in logs]
 
 paths = [("k_path", "g", "K-path"), ("q_path", "b", "Q-path"), ("qk_path", "y", "Q+K")]
@@ -239,28 +243,19 @@ for ax in (ax1, ax2):
 fig.savefig(OUT_DIR /"patch_noising_metric.png", dpi=200, bbox_inches="tight")
 plt.close(fig)
 
-import json
-import matplotlib.pyplot as plt
-
-with open(CKPT_DIR / "patching_over_steps.jsonl") as f:
-    logs = [json.loads(line) for line in f]
-logs = [log for log in logs if log["sequence"] > 0]        # a log axis cannot show 0
-seq = [log["sequence"] for log in logs]
 nan = float("nan")
-
-colors = ["r", "b", "g", "y"]
 fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 4))
 
 for h, color in enumerate(colors):
     metric = [log["metric_l1_head_patched"][h] for log in logs]
-    ax1.plot(seq, [m if m is not None else nan for m in metric], color, label=f"Iteration 2, H{h}")
+    ax1.plot(seq, [m if m is not None else nan for m in metric], color, label=f"{L1}, H{h}")
 ax1.axhline(0, color="gray", lw=0.8)
 ax1.set_ylim(-1.05, 0.05)
 ax1.set_ylabel("Noising metric")
-ax1.set_title("Layer-1 head output patched (where gap > 10 SE)")
+ax1.set_title(f"{L1} head output patched (where gap > 10 SE)")
 
 for h, color in enumerate(colors):
-    ax2.plot(seq, [log["ld_l1_head_patched"][h] - log["ld_clean"] for log in logs], color, label=f"Iteration 2, H{h}")
+    ax2.plot(seq, [log["ld_l1_head_patched"][h] - log["ld_clean"] for log in logs], color, label=f"{L1}, H{h}")
 ax2.plot(seq, [log["ld_corr"] - log["ld_clean"] for log in logs], "k--", label="Full corruption")
 ax2.axhline(0, color="gray", lw=0.8)
 ax2.set_xlim(left=5e4)

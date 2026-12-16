@@ -1,4 +1,8 @@
-transformer_lens
-numpy
-matplotlib
-tqdm
+# Tested on Python 3.11.16, CUDA 13.2 (torch 2.14.0+cu132, torchvision 0.29.0+cu132)
+# CUDA install: pip install torch==2.14.0 torchvision==0.29.0 --index-url https://download.pytorch.org/whl/cu132
+torch==2.14.0
+torchvision==0.29.0
+transformer-lens==3.9.0
+numpy==2.4.6
+matplotlib==3.11.2
+tqdm==4.70.1

@@ -1,3 +1,4 @@
+import argparse
 import torch
 from model import AOT, Config
 from data import FSLSampler, label_pair_split, class_split
@@ -24,7 +25,7 @@ def logit_diff_per_seq(logits, labels, q):
 
 
 def load_model(path, device):
-    ckpt = torch.load(path, map_location=device)
+    ckpt = torch.load(path, map_location=device, weights_only=True)
     cfg = Config(**ckpt["cfg"])
     model = AOT(cfg).to(device)
     model.load_state_dict(ckpt["model"])
@@ -141,12 +142,12 @@ def IH_patching(model, base):
         ld=logit_diff_per_seq(logits, base["labels"], base["q"]).mean().item()
         return noising_metric(ld, base["ld_clean"], base["ld_corr"]), acc_corr
 
-    print("\nLayer-1 head z at position 4   cols = L1H0..L1H3, all")
+    print(f"\nLayer-1 head z at position 4   cols = L1H0..L1H{H - 1}, all")
 
-    for h in ([0,1,2,3 , [0,1,2,3]]):
-        ld, acc=run([h])
-        print(f"Accuracy with head {h} in layer 1 patched is:{acc}")
-        #print(f"LD with head {h} in layer 1 patched is:{ld:+8.3f}")
+    for heads in [[h] for h in range(H)] + [list(range(H))]:
+        ld, acc = run(heads)
+        print(f"Accuracy with head {heads} in layer 1 patched is:{acc}")
+        #print(f"LD with head {heads} in layer 1 patched is:{ld:+8.3f}")
 
 @torch.no_grad()
 def IH_clamping(model, ex, labels, q, head):
@@ -166,10 +167,8 @@ def IH_clamping(model, ex, labels, q, head):
 
 @torch.no_grad()
 def mean_ablate_head_by_q(model, base, layer=1, head=2):
-    """Accuracy, split by q, when one head's output at pos4 is replaced by its batch mean.
-    Inputs: base from baseline(). Output: dict q value -> accuracy (float)."""
     def mean_ablate(act, hook):
-        act[:, head, 2] = act[:, head, 2].mean(0)      # (B, d_head) ← (d_head,): the same vector for every sequence
+        act[:, head, 4] = act[:, head, 4].mean(0)
         return act
 
     logits = model.run_with_hooks(base["clean_ex"], base["labels"],
@@ -183,9 +182,10 @@ def mean_ablate_head_by_q(model, base, layer=1, head=2):
         print(f"L{layer}H{head} mean-ablated, q={qv}: accuracy {result[qv]:.3f}")
     return result
 
-def ablate_pos4(model, base):
+@torch.no_grad()
+def ablate_pos4(model, base, head=1):
     def corrupt(act, hook):
-        act[:, 1, 4]=act[:, 1, 4].mean(0)
+        act[:, head, 4]=act[:, head, 4].mean(0)
         return act
 
     logits=model.run_with_hooks(base["clean_ex"], base["labels"], fwd_hooks=[("hook_z.0", corrupt)])
@@ -194,26 +194,27 @@ def ablate_pos4(model, base):
 
 @torch.no_grad()
 def pos4_content(model, ex, labels, q, layer=0):
-
     _, cache = model.run_with_cache(ex, labels, names_filter=f"hook_pattern.{layer}")
-    #p = cache[f"hook_pattern.{layer}"][:, :, 4, :]         
-    #rows = torch.arange(len(q), device=p.device)
-    print(cache[f"hook_pattern.{layer}"][:, 1, 2, :].mean(0))
-
-    #return {
-        #"matching exemplar": p[rows, :, 2 * q].mean(0),          
-        #"other exemplar":    p[rows, :, 2 * (1 - q)].mean(0),
-        #"matching label":    p[rows, :, 2 * q + 1].mean(0),
-        #"other label":       p[rows, :, 3 - 2 * q].mean(0),
-        #"query (self)":      p[:, :, 4].mean(0),
-    #}
+    p = cache[f"hook_pattern.{layer}"][:, :, 4, :]
+    rows = torch.arange(len(q), device=p.device)
+    return {
+        "matching exemplar": p[rows, :, 2 * q].mean(0),
+        "other exemplar":    p[rows, :, 2 * (1 - q)].mean(0),
+        "matching label":    p[rows, :, 2 * q + 1].mean(0),
+        "other label":       p[rows, :, 3 - 2 * q].mean(0),
+        "query (self)":      p[:, :, 4].mean(0),
+    }
 
 CKPT = "checkpoints/looped_step_sign_flip/seed_1/final.pt"
 def main():
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    model = load_model(CKPT, device)
+    p = argparse.ArgumentParser()
+    p.add_argument("--ckpt", default=CKPT)
+    args = p.parse_args()
 
-    features = torch.load(FEATURES)                       # (n_classes, n_exemplars, 512)
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    model = load_model(args.ckpt, device)
+
+    features = torch.load(FEATURES, weights_only=True)                       # (n_classes, n_exemplars, 512)
     train_cls, test_cls = class_split(len(features), N_TRAIN_CLASSES, N_TEST_CLASSES, SEED)
     train_pairs, test_pairs = label_pair_split(model.cfg.d_vocab, 0.8, SEED)
 
@@ -223,10 +224,7 @@ def main():
     for sampler, name in [(train_s, "train classes"), (heldout_s, "held-out classes")]:
         base = baseline(model, sampler, name)
 
-        #ld = path_patch(model, base, base["clean_z"], [0, 1, 2, 3], [0, 1, 2, 3], "k", positions=range(5))
-        #print(f"sanity check {noising_metric(ld, base['ld_clean'], base['ld_corr']):+.2e}")
-
-        #path_grid(model, base, kinds)
+        #path_grid(model, base)
         #for kinds in ("q", "k", "v", "qk"):
             #joint_k_table(model,base, kinds)
 
